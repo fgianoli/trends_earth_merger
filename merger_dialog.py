@@ -9,6 +9,23 @@ from pathlib import Path
 
 from qgis.PyQt.QtCore import Qt, QThread, pyqtSignal
 from qgis.PyQt.QtGui import QColor
+
+# ---------------------------------------------------------------------------
+# Qt5 / Qt6 enum compatibility
+# In Qt6 all enums are scoped (Qt.CursorShape.PointingHandCursor, etc.).
+# In Qt5 they live directly on Qt (Qt.PointingHandCursor).
+# We normalise here so the rest of the file works unchanged on both versions.
+# ---------------------------------------------------------------------------
+try:
+    _Qt_PointingHandCursor = Qt.CursorShape.PointingHandCursor   # Qt6
+    _Qt_UserRole           = Qt.ItemDataRole.UserRole            # Qt6
+    _Qt_ItemIsEnabled      = Qt.ItemFlag.ItemIsEnabled           # Qt6
+    _Qt_RightToLeft        = Qt.LayoutDirection.RightToLeft      # Qt6
+except AttributeError:
+    _Qt_PointingHandCursor = Qt.PointingHandCursor               # Qt5
+    _Qt_UserRole           = _Qt_UserRole                         # Qt5
+    _Qt_ItemIsEnabled      = _Qt_ItemIsEnabled                    # Qt5
+    _Qt_RightToLeft        = Qt.RightToLeft                      # Qt5
 from qgis.PyQt.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -822,10 +839,9 @@ class TrendsEarthMergerDialog(QDialog):
         self.setWindowTitle(tr("Trends.Earth Regional Merger"))
         self.setMinimumSize(700, 480)
         self.resize(820, 700)
-        # Apply RTL layout direction for Arabic
+        # Apply RTL layout direction for Arabic (Qt5 and Qt6 compatible)
         if is_rtl():
-            from qgis.PyQt.QtCore import Qt
-            self.setLayoutDirection(Qt.RightToLeft)
+            self.setLayoutDirection(_Qt_RightToLeft)
         self.worker = None
         self.grid_worker = None
         self.batch_worker = None
@@ -908,7 +924,7 @@ class TrendsEarthMergerDialog(QDialog):
             "text-align: left; font-weight: bold; color: palette(mid);"
         )
         self._log_toggle_btn.setFixedHeight(20)
-        self._log_toggle_btn.setCursor(Qt.PointingHandCursor)
+        self._log_toggle_btn.setCursor(_Qt_PointingHandCursor)
         self._log_toggle_btn.clicked.connect(self._toggle_log)
         log_header.addWidget(self._log_toggle_btn)
         log_header.addStretch()
@@ -1660,12 +1676,12 @@ class TrendsEarthMergerDialog(QDialog):
         """Add a cell to the list widget if not already present."""
         # Check for duplicates
         for i in range(self.batch_cell_list.count()):
-            if self.batch_cell_list.item(i).data(Qt.UserRole) == file_path:
+            if self.batch_cell_list.item(i).data(_Qt_UserRole) == file_path:
                 return
         label = cell_id or Path(file_path).stem
         item = QListWidgetItem(f"⏳  {label}")
-        item.setData(Qt.UserRole, file_path)
-        item.setData(Qt.UserRole + 1, "pending")
+        item.setData(_Qt_UserRole, file_path)
+        item.setData(_Qt_UserRole + 1, "pending")
         item.setToolTip(file_path)
         self.batch_cell_list.addItem(item)
 
@@ -1677,7 +1693,7 @@ class TrendsEarthMergerDialog(QDialog):
         """Remove cells already marked as submitted."""
         to_remove = []
         for i in range(self.batch_cell_list.count()):
-            if self.batch_cell_list.item(i).data(Qt.UserRole + 1) == "ok":
+            if self.batch_cell_list.item(i).data(_Qt_UserRole + 1) == "ok":
                 to_remove.append(i)
         for i in reversed(to_remove):
             self.batch_cell_list.takeItem(i)
@@ -1712,7 +1728,7 @@ class TrendsEarthMergerDialog(QDialog):
             return
 
         cell_files = [
-            self.batch_cell_list.item(i).data(Qt.UserRole)
+            self.batch_cell_list.item(i).data(_Qt_UserRole)
             for i in range(n)
         ]
         prefix = self.batch_prefix_edit.text().strip() or "te_cell"
@@ -1768,10 +1784,10 @@ class TrendsEarthMergerDialog(QDialog):
         item = self.batch_cell_list.item(index)
         if item is None:
             return
-        cell_id = item.data(Qt.UserRole + 2) or Path(
-            item.data(Qt.UserRole)
+        cell_id = item.data(_Qt_UserRole + 2) or Path(
+            item.data(_Qt_UserRole)
         ).stem
-        item.setData(Qt.UserRole + 1, status)
+        item.setData(_Qt_UserRole + 1, status)
         if status == "ok":
             item.setText(f"✓  {cell_id}  — {detail}")
             item.setForeground(QColor("#226622"))
@@ -2141,7 +2157,7 @@ class TrendsEarthMergerDialog(QDialog):
         current_list = self._get_list_widget(merge_type)
         already_added = set()
         for i in range(current_list.count()):
-            already_added.add(current_list.item(i).data(Qt.UserRole))
+            already_added.add(current_list.item(i).data(_Qt_UserRole))
 
         for f in folders:
             info = _get_dataset_info(f)
@@ -2153,10 +2169,10 @@ class TrendsEarthMergerDialog(QDialog):
                 label_parts.append(info["periods"])
             label = "  ".join(label_parts)
             list_item = QListWidgetItem(label)
-            list_item.setData(Qt.UserRole, f)
+            list_item.setData(_Qt_UserRole, f)
             if f in already_added:
                 list_item.setText(label + "  ✓ (already added)")
-                list_item.setFlags(list_item.flags() & ~Qt.ItemIsEnabled)
+                list_item.setFlags(list_item.flags() & ~_Qt_ItemIsEnabled)
             lw.addItem(list_item)
 
         dlg_layout.addWidget(lw)
@@ -2170,7 +2186,7 @@ class TrendsEarthMergerDialog(QDialog):
             return
 
         for sel_item in lw.selectedItems():
-            folder_path = sel_item.data(Qt.UserRole)
+            folder_path = sel_item.data(_Qt_UserRole)
             if folder_path:
                 self._add_folder_to_list(merge_type, folder_path)
 
@@ -2179,7 +2195,7 @@ class TrendsEarthMergerDialog(QDialog):
 
         # Check for duplicates
         for i in range(list_widget.count()):
-            if list_widget.item(i).data(Qt.UserRole) == folder_path:
+            if list_widget.item(i).data(_Qt_UserRole) == folder_path:
                 return
 
         info = _get_dataset_info(folder_path)
@@ -2195,7 +2211,7 @@ class TrendsEarthMergerDialog(QDialog):
             )
 
         item = QListWidgetItem(label)
-        item.setData(Qt.UserRole, folder_path)
+        item.setData(_Qt_UserRole, folder_path)
         item.setToolTip(folder_path)
         list_widget.addItem(item)
 
@@ -2243,7 +2259,7 @@ class TrendsEarthMergerDialog(QDialog):
                 return
 
         dataset_folders = [
-            list_widget.item(i).data(Qt.UserRole)
+            list_widget.item(i).data(_Qt_UserRole)
             for i in range(list_widget.count())
         ]
 
