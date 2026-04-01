@@ -581,6 +581,11 @@ class MergeWorker(QThread):
             # Export merged AOI as a standalone GeoJSON so the user can load
             # it directly in Trends.Earth as the Area of Interest for the
             # "Generate SDG 15.3.1 Report" local computation step.
+            #
+            # NOTE: GEE-downloaded datasets typically have "params": {} (empty),
+            # so params.geojsons is always missing.  We fall back to building a
+            # bounding-box polygon from the merged raster extent so that an AOI
+            # file is always produced and can be set in Trends.Earth.
             try:
                 aoi_name = self.task_name if self.task_name else "merged_aoi"
                 aoi_geojson_path = os.path.join(
@@ -588,7 +593,52 @@ class MergeWorker(QThread):
                 )
                 with open(out_json, "r", encoding="utf-8") as _fh:
                     _meta = json.load(_fh)
+
+                # Primary: use geometry stored in params.geojsons (may be empty)
                 _geojsons = _meta.get("params", {}).get("geojsons", [])
+
+                # Fallback: build bbox from merged raster extent
+                if not _geojsons:
+                    _extent = None
+                    _rasters = _meta.get("results", {}).get("rasters", {})
+                    for _key in ("Int16", "Float32"):
+                        _e = _rasters.get(_key, {}).get("extent")
+                        if _e and len(_e) == 4 and all(
+                            v is not None and v == v  # not NaN
+                            for v in _e
+                        ):
+                            _extent = _e
+                            break
+
+                    # Last resort: ask GDAL directly
+                    if _extent is None:
+                        try:
+                            from osgeo import gdal as _gdal
+                            _tif = result.get("int16_tif") or result.get("float32_tif")
+                            if _tif:
+                                _ds = _gdal.Open(_tif, _gdal.GA_ReadOnly)
+                                if _ds:
+                                    _gt = _ds.GetGeoTransform()
+                                    _minx = _gt[0]
+                                    _maxy = _gt[3]
+                                    _maxx = _minx + _gt[1] * _ds.RasterXSize
+                                    _miny = _maxy + _gt[5] * _ds.RasterYSize
+                                    _extent = [_minx, _miny, _maxx, _maxy]
+                                    _ds = None
+                        except Exception:
+                            pass
+
+                    if _extent is not None:
+                        _minx, _miny, _maxx, _maxy = _extent
+                        _geojsons = [{
+                            "type": "Polygon",
+                            "coordinates": [[
+                                [_minx, _miny], [_maxx, _miny],
+                                [_maxx, _maxy], [_minx, _maxy],
+                                [_minx, _miny],
+                            ]],
+                        }]
+
                 if _geojsons:
                     _aoi_fc = {
                         "type": "FeatureCollection",
@@ -604,6 +654,7 @@ class MergeWorker(QThread):
                     with open(aoi_geojson_path, "w", encoding="utf-8") as _fh:
                         json.dump(_aoi_fc, _fh, indent=2, ensure_ascii=False)
                     result["aoi_geojson"] = aoi_geojson_path
+                    result["area_name"] = aoi_name
             except Exception:
                 pass  # Non-fatal — AOI export is a convenience, not required
 
@@ -2429,14 +2480,70 @@ class TrendsEarthMergerDialog(QDialog):
             for f in output_files:
                 self.log_text.append(f"  {os.path.basename(f)}")
 
-        # Log exported AOI GeoJSON
+        # Log exported AOI GeoJSON and automatically set it in Trends.Earth
         aoi_geojson = result.get("aoi_geojson")
         if aoi_geojson:
             self.log_text.append(
                 f"\nMerged AOI exported:\n  {os.path.basename(aoi_geojson)}"
-                f"\n  → Load in Trends.Earth as Area of Interest for the"
-                f"\n    'Generate SDG 15.3.1 Report' local computation."
             )
+            # ------------------------------------------------------------------
+            # Automatically configure Trends.Earth's Region of Interest to point
+            # at the merged AOI GeoJSON.
+            #
+            # Why this is necessary:
+            #   LDMP's _check_dataset_overlap_raster() requires ≥99% overlap
+            #   between the active AOI and the dataset's raster extent.  If the
+            #   user had "all Italy" selected, the Nord-Italy merged dataset would
+            #   only overlap ~35% of the AOI and would be invisible in the SDG
+            #   report dialog.  Setting the AOI here ensures the overlap is ~100%.
+            #
+            # We write directly to the same QSettings keys that LDMP uses:
+            #   trends_earth/region_of_interest/chosen_method  → "vector_layer"
+            #   trends_earth/region_of_interest/vector_file    → GeoJSON path
+            #   trends_earth/region_of_interest/area_settings_name → area name
+            # ------------------------------------------------------------------
+            _ldmp_aoi_set = False
+            try:
+                from qgis.PyQt.QtCore import QSettings
+                _qs = QSettings()
+                _area_name = (
+                    result.get("area_name")
+                    or result.get("task_name")
+                    or "merged_regions"
+                )
+                _qs.setValue(
+                    "trends_earth/region_of_interest/chosen_method",
+                    "vector_layer",
+                )
+                _qs.setValue(
+                    "trends_earth/region_of_interest/vector_file",
+                    aoi_geojson,
+                )
+                _qs.setValue(
+                    "trends_earth/region_of_interest/area_settings_name",
+                    _area_name,
+                )
+                _qs.sync()
+                # Invalidate LDMP's lru_cache so it re-evaluates with the new AOI
+                try:
+                    from LDMP.data_io import get_usable_datasets
+                    get_usable_datasets.cache_clear()
+                except Exception:
+                    pass
+                _ldmp_aoi_set = True
+                self.log_text.append(
+                    f"  ✓ Trends.Earth Region of Interest automatically set to"
+                    f" this area.\n"
+                    f"  → Open Trends.Earth → 'Generate SDG 15.3.1 Report'"
+                    f" → 'Execute Locally'\n"
+                    f"    The merged dataset will now appear in the dialog."
+                )
+            except Exception as _e:
+                self.log_text.append(
+                    f"  Note: could not auto-set Trends.Earth AOI: {_e}\n"
+                    f"  → Manually set Region of Interest to:\n"
+                    f"    {aoi_geojson}"
+                )
 
         # Auto-load merged VRT into QGIS canvas
         if self.auto_load_cb.isChecked() and self.iface:
@@ -2444,11 +2551,21 @@ class TrendsEarthMergerDialog(QDialog):
 
         success_msg = tr("Merge completed successfully!\n\nCheck the output folder for merged files.")
         if aoi_geojson:
-            success_msg += (
-                f"\n\n" + tr("Merged AOI saved as:") +
-                f"\n  {os.path.basename(aoi_geojson)}"
-                f"\n" + tr("Load it in Trends.Earth as AOI to run the SDG 15.3.1 report.")
-            )
+            if _ldmp_aoi_set:
+                success_msg += (
+                    f"\n\n"
+                    + tr("Trends.Earth Region of Interest has been automatically set to the merged area.")
+                    + f"\n"
+                    + tr("Open Trends.Earth → 'Generate SDG 15.3.1 Report' → 'Execute Locally'")
+                    + f"\n"
+                    + tr("The merged dataset will now appear in the selection dialog.")
+                )
+            else:
+                success_msg += (
+                    f"\n\n" + tr("Merged AOI saved as:") +
+                    f"\n  {os.path.basename(aoi_geojson)}"
+                    f"\n" + tr("Load it in Trends.Earth as AOI to run the SDG 15.3.1 report.")
+                )
         QMessageBox.information(self, tr("Success"), success_msg)
 
     def _load_results_to_qgis(self, result):
