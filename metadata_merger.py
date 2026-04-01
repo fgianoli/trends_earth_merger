@@ -225,6 +225,24 @@ def merge_main_metadata_jsons(input_paths, output_path, merged_base_dir=None,
 
     merged["progress"] = 100
 
+    # Ensure the merged dataset is treated as locally-generated, not as a
+    # pending remote (GEE) job.  Keeping run_mode="remote" causes Trends.Earth
+    # to enter the cloud-download code path when the user clicks "Execute
+    # Locally", which can crash QGIS.
+    if "script" in merged and isinstance(merged["script"], dict):
+        merged["script"]["run_mode"] = "local"
+        merged["script"]["execution_callable"] = ""
+
+    # Clear fields that belong to the original GEE submission and would
+    # confuse Trends.Earth into treating the merged dataset as an active job.
+    for _field in ("end_date", "user_id"):
+        merged.pop(_field, None)
+
+    # Ensure task_name is never null (null can cause string-format crashes
+    # in LDMP code that does f"{task_name}_{suffix}").
+    if not merged.get("task_name"):
+        merged["task_name"] = area_name
+
     # Update raster URIs and extents to point to the merged TIF files
     if merged_rasters and "results" in merged and "rasters" in merged["results"]:
         for key, raster_path in merged_rasters.items():
