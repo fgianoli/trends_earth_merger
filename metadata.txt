@@ -1,0 +1,20 @@
+[general]
+name=Trends.Earth Regional Merger
+qgisMinimumVersion=3.16
+description=Prepare hex/rect grid cells for Trends.Earth GEE tasks and merge regional outputs (sub-indicators and SDG 15.3.1 reports) into unified national datasets
+version=1.3.0
+author=GISWork
+email=info@giswork.com
+about=When Trends.Earth cannot process large countries in a single GEE run, users must split the area into regions. This plugin has two modes: (1) Prepare Grid — generate hexagonal or rectangular cells over a country AOI, each exported as a GeoJSON file ready to load into Trends.Earth as the Area of Interest for a separate GEE task submission; (2) Merge — once all regional GEE tasks complete, merge the outputs back into a single national dataset (rasters + Excel tables + JSON metadata). Three statistically correct aggregation approaches are supported, including national recomputation of Productivity Performance (Approach 2) to eliminate boundary artefacts.
+tracker=https://github.com/giswork/trends-earth-merger/issues
+repository=https://github.com/giswork/trends-earth-merger
+tags=trends.earth,sdg,land degradation,merge,mosaic,unccd,hex grid,productivity performance
+homepage=https://github.com/giswork/trends-earth-merger
+category=Analysis
+icon=icon.png
+experimental=True
+deprecated=False
+changelog=1.3.0 - Batch Submit tab (submit all cell GeoJSONs to GEE via Trends.Earth API), EFT-based grid mode, Raster/Table approach UI separation, updated Help with Batch Submit docs
+    1.2.0 - Prepare Grid tab (hex/rect cells for GEE task splitting), Approach 1/2/3 selector, Approach 2 national Performance recomputation, GridWorker thread, updated Help
+    1.1.0 - Multi-period support, band validation, cancel button, auto-load to QGIS, QMD generation, reports subfolder
+    1.0.0 - Initial release
