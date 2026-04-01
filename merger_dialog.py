@@ -2224,6 +2224,32 @@ class TrendsEarthMergerDialog(QDialog):
         folder = QFileDialog.getExistingDirectory(self, tr("Select Output Folder"))
         if folder:
             self._get_output_edit(merge_type).setText(folder)
+            # Warn if the user chose a folder inside LDMP-managed directories.
+            # Files placed in running-jobs/ or finished-jobs/ will be treated
+            # by Trends.Earth as pending GEE downloads and may cause crashes.
+            te_data = os.path.expanduser(
+                os.path.join("~", "trends_earth_data")
+            )
+            protected = [
+                os.path.join(te_data, "running-jobs"),
+                os.path.join(te_data, "finished-jobs"),
+            ]
+            folder_norm = os.path.normcase(os.path.abspath(folder))
+            for p in protected:
+                if folder_norm.startswith(os.path.normcase(os.path.abspath(p))):
+                    QMessageBox.warning(
+                        self,
+                        tr("Warning"),
+                        tr(
+                            "The selected output folder is inside Trends.Earth's "
+                            "'{}' directory.\n\n"
+                            "Files placed there will be treated as pending GEE "
+                            "downloads and may cause errors when Trends.Earth "
+                            "opens.\n\n"
+                            "Please choose a different output folder."
+                        ).format(os.path.basename(p)),
+                    )
+                    break
 
     def _get_te_datasets_cb(self, merge_type):
         """Return the 'Save to TE datasets folder' checkbox for merge_type."""
